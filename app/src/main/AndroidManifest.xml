@@ -2,29 +2,22 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Required to query installed packages -->
+    <!-- 查询已安装应用，用于应用选择器与监听重装 -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
-    <!-- Required to monitor foreground apps -->
-    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
-        tools:ignore="ProtectedPermissions" />
-
-    <!-- Required for foreground service -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-
-    <!-- Required for posting notifications -->
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-
-    <!-- Required for receiving boot completed to restart service -->
+    <!-- 开机后恢复锁定与到期闹钟 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- Internet for Play Store page fetching -->
-    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 到期时尽量精确唤醒解锁 -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+
+    <!-- 锁定期内前台守护，保证及时收到系统装包广播（仅锁定时运行） -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
-        android:testOnly="true"
         android:name=".SelfControlApplication"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -33,9 +26,9 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.SelfControl">
+        android:theme="@style/Theme.FocusLock">
 
-        <!-- Device Admin Receiver -->
+        <!-- Device Admin / Device Owner 接收器 -->
         <receiver
             android:name=".receiver.SelfControlDeviceAdminReceiver"
             android:exported="true"
@@ -45,33 +38,21 @@
                 android:resource="@xml/device_admin" />
             <intent-filter>
                 <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
-                <action android:name="android.app.action.PROFILE_PROVISIONING_COMPLETE" />
             </intent-filter>
         </receiver>
 
-        <!-- Main Activity -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
-            android:theme="@style/Theme.SelfControl">
+            android:theme="@style/Theme.FocusLock">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
 
-        <!-- App Blocking Foreground Service -->
-        <service
-            android:name=".service.AppBlockingService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="App blocking and parental control service" />
-        </service>
-
-        <!-- Boot Receiver to restart service -->
+        <!-- 开机恢复 -->
         <receiver
             android:name=".receiver.BootReceiver"
             android:exported="true">
@@ -80,18 +61,47 @@
             </intent-filter>
         </receiver>
 
-        <!-- Package Change Receiver to detect app installations -->
+        <!-- 目标应用安装/更新后自动重新挂起 -->
         <receiver
             android:name=".receiver.PackageChangeReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.PACKAGE_ADDED" />
-                <action android:name="android.intent.action.PACKAGE_FULLY_REMOVED" />
+                <action android:name="android.intent.action.PACKAGE_REPLACED" />
                 <data android:scheme="package" />
+            </intent-filter>
+            <!-- FocusLock 自身更新后立即恢复全部锁定 -->
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 
-        <!-- Disable default WorkManager initialization (using custom Hilt initialization) -->
+        <!-- 锁定期内存活的前台守护，停止后不常驻 -->
+        <service
+            android:name=".service.LockGuardService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keep lock enforcement active while apps are locked" />
+        </service>
+
+        <!-- 到期精确闹钟 -->
+        <receiver
+            android:name=".receiver.ExpiryAlarmReceiver"
+            android:exported="false" />
+
+        <!-- 系统时间/时区变化时重新校核 -->
+        <receiver
+            android:name=".receiver.TimeChangeReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 使用 Hilt 注入的 WorkManager 初始化由 Application 提供 -->
         <provider
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"

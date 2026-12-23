@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 仅调试包允许通过 ADB remove-active-admin 移除 Device Owner，方便开发测试 -->
+    <application android:testOnly="true" />
+</manifest>

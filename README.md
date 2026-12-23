@@ -1,164 +1,161 @@
-# SelfControl — Android App & Website Blocker
+# FocusLock
 
-[![Android CI](https://github.com/TTeuber/AndroidPhoneManager/actions/workflows/android.yml/badge.svg)](https://github.com/TTeuber/AndroidPhoneManager/actions/workflows/android.yml)
+[![Android CI](https://github.com/SaoRui-byte/FocusLock/actions/workflows/android.yml/badge.svg)](https://github.com/SaoRui-byte/FocusLock/actions/workflows/android.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-An Android self-control app that blocks distracting apps and websites using **Device Owner APIs** — the same device-management layer used by enterprise MDM software. Unlike accessibility-service blockers, restrictions enforced at the Device Owner level cannot be bypassed by simply uninstalling the app.
+一个基于 **Device Owner** 的 Android 应用锁定工具：选几个分心的应用，设定一个解锁时间，它们会从系统层面被挂起，直到期限结束才自动恢复。
 
-<table>
-  <tr>
-    <td align="center"><img src="docs/AndroidBlocker_Rules.png"/></td>
-    <td align="center"><img src="docs/AndroidBlocker_AppBlocking.png"/></td>
-    <td align="center"><img src="docs/AndroidBlocker_WebsiteBlocking.png"/></td>
-  </tr>
-</table>
+与依赖无障碍服务或轮询前台应用的拦截方案不同，FocusLock 通过 Android 的设备管理 API 直接挂起应用，卸载重装、修改系统时间、进入安全模式都不能绕过。
 
-## Features
+## 功能
 
-- **Blocks** — Named groups of app and website rules, toggled on/off from the main screen
-- **Schedules** — Automatically activate blocks on chosen days and time ranges, including overnight windows (e.g. 10 PM – 6 AM)
-- **Locks** — Commit to a block by locking it until a date, for a timer duration, or forever; locked blocks can _add_ restrictions but never _remove_ them
-- **Website blocking** — Pushes URL blocklists directly into Chrome via managed configurations; also forces Google SafeSearch, YouTube Restricted Mode, and disables incognito mode
-- **App installation control** — New installs are evaluated against an allowlist/blacklist; restricted categories (social, games, browsers, entertainment) require a 24-hour cooldown with a limited approval window
+- **锁定应用** — 在应用选择器中勾选一个或多个应用，设置锁定时长（年/天/小时/分钟或预设）或截止日期，确认后立即锁定
+- **到期自动解锁** — 锁定到期后自动恢复应用，无需手动操作
+- **锁定只能延长** — 对已锁定的应用再次设置期限，会取更晚的解锁时间，不能被更短的时长覆盖
+- **防卸载重装** — 锁定期内卸载再重装目标应用，会被立即重新挂起
+- **防改时间** — 通过单调时钟检测系统时间被调快/调慢，改用可信时间计算剩余期限
+- **防绕过** — 锁定期内禁止修改系统日期时间、禁止进入安全模式、禁止卸载 FocusLock 自身；全部解锁后自动解除这些限制
+- **锁定备份与恢复** — 锁定记录同时备份到系统侧的 Device Policy 存储，应用数据被清除或 FocusLock 自身更新后仍能恢复锁定
+- **系统应用保护** — 系统关键应用（设置、系统界面、电话、安装器等）永远不会出现在选择器中，也不能被锁定
 
-## Why Device Owner?
+## 为什么需要 Device Owner
 
-Most app blockers rely on accessibility services or usage-stats polling, which the user can disable in seconds. This app is provisioned as **Device Owner** (`dpm set-device-owner`), which unlocks:
+普通应用无法挂起其他应用，也无法阻止用户修改系统时间或卸载自己。把 FocusLock 设为 Device Owner（`dpm set-device-owner`）后才能使用：
 
-- `DevicePolicyManager.setPackagesSuspended()` — apps are suspended at the OS level, not just covered by an overlay
-- `setApplicationRestrictions()` — Chrome's managed configuration accepts URL blocklists, SafeSearch, and incognito policies the same way corporate IT would push them
-- Uninstall protection — the app cannot be removed without deliberately clearing Device Owner status (itself lockable inside the app)
+- `DevicePolicyManager.setPackagesSuspended()` — 应用在系统层面被挂起，而不是被悬浮窗遮挡
+- `UserManager` 限制项 — `DISALLOW_CONFIG_DATE_TIME`、`DISALLOW_SAFE_BOOT`
+- `setUninstallBlocked()` — 锁定期间阻止卸载 FocusLock 自身
+- `setApplicationRestrictions()` — 保存锁定记录的系统侧备份
 
-## Engineering Highlights
+## 核心设计
 
-A few problems that turned out to be more interesting than they looked:
+- **核心逻辑与系统能力解耦。** `LockManager` 只依赖 `LockEnforcer`、`LockGuard`、`TrustedTimeProvider` 三个接口，单元测试中用假实现替换，无需真机即可覆盖锁定/解锁/重装/恢复等路径。
+- **锁定只能延长。** 再次锁定同一应用时取 `max(existing.unlockAt, newUnlockAt)`，保证已锁定的应用不能提前解锁。
+- **三重防绕过：**
+  - *时间篡改*：`TimeAnchorPolicy` 记录「墙钟时间 + 单调时钟 + 开机次数」锚点；同一开机周期内墙钟与单调时钟差值超过 5 分钟即视为被篡改，改用单调时钟推算当前时间。
+  - *重装绕过*：除了静态的 `PackageChangeReceiver`，锁定期内还会启动前台服务 `LockGuardService`，动态监听装包广播并在 Android 15 跳过后台静态接收器时依然及时重新挂起应用；挂起后会反复确认直到系统报告已生效。
+  - *数据清除*：锁定记录同步备份到系统侧，`reapplyActiveLocks()` 在启动、开机、自身更新后从备份补齐缺失记录。
+- **双重到期唤醒。** `ExpiryScheduler` 以 `ELAPSED_REALTIME_WAKEUP` 精确闹钟为主、WorkManager 单次任务为兜底，均基于单调时钟，不受修改系统时间影响。
+- **按需常驻。** 前台守护服务只在存在活跃锁定时运行，全部到期后自动停止，不常驻、不轮询。
 
-- **Add-only lock semantics.** A locked block must allow _tightening_ (add an app, extend the lock) while forbidding _loosening_ (remove a rule, disable, shorten). `LockManager` models every operation as an explicit `LockOperation` enum checked against lock state, so the rule is enforced in one place instead of scattered through the UI.
-- **Overnight schedules.** A 10 PM – 6 AM schedule on "Monday" needs to stay active into Tuesday morning — evaluation checks both "today after start" and "yesterday enabled, before end," including the Sunday→Monday week wraparound.
-- **Three-source blocking.** The suspended-package set is the union of (1) rules from active blocks, (2) a permanent blacklist, and (3) any non-system app not on the allowlist — so a newly sideloaded app is blocked by default the moment `PackageChangeReceiver` sees it.
-- **Surviving reboots and rebuilds.** A `BootReceiver` restarts the foreground service, WorkManager re-schedules the periodic workers, and debug builds sign with the same release keystore so Device Owner status survives every `adb install` during development.
-- **Fail-safe installation gating.** If Play Store page parsing fails or a category can't be determined, the app errs toward requiring the cooldown rather than allowing the install.
-
-## Architecture
-
-Standard layered architecture: Compose UI → ViewModels → Repositories/Domain managers → Room + DataStore, with Hilt wiring everything together.
+## 架构
 
 ```mermaid
 graph TD
-    UI["Compose UI<br/>(screens + viewmodels)"] --> REPO["BlockRepository /<br/>AppInstallationRepository"]
-    UI --> DOM["Domain managers<br/>LockManager · ScheduleManager<br/>AppInstallationManager · ContentRestrictionManager"]
-    DOM --> REPO
-    REPO --> DB[("Room DB<br/>blocks · rules · schedules · locks")]
-    SVC["AppBlockingService<br/>(foreground)"] --> DOM
-    SVC --> DPM["DevicePolicyManager<br/>setPackagesSuspended()<br/>setApplicationRestrictions()"]
-    WORK["WorkManager<br/>ScheduleWorker · UnlockWorker<br/>Cooldown workers"] --> DOM
-    RECV["PackageChangeReceiver<br/>BootReceiver"] --> SVC
+    UI["Compose UI<br/>HomeScreen · AppPickerScreen"] --> VM["ViewModels"]
+    VM --> LM["LockManager<br/>（核心业务逻辑）"]
+    LM --> ENF["LockEnforcer<br/>AndroidLockEnforcer"]
+    LM --> GRD["LockGuard<br/>AndroidLockGuard"]
+    LM --> TIME["TrustedTimeProvider<br/>TimeGuard"]
+    LM --> DAO["LockedAppDao"]
+    DAO --> DB[("Room DB<br/>locked_apps")]
+    ENF --> DPM["DevicePolicyManager"]
+    GRD --> SVC["LockGuardService<br/>（锁定期前台守护）"]
+    SCHED["ExpiryScheduler"] --> ALARM["AlarmManager + WorkManager"]
+    RECV["BootReceiver · TimeChangeReceiver<br/>PackageChangeReceiver · ExpiryAlarmReceiver"] --> LM
+    RECV --> SCHED
 ```
 
 ```
 app/src/main/java/com/tyler/selfcontrol/
 ├── data/
-│   ├── model/         # Room entities (Block, Schedule, Lock, AppRule, ...)
-│   ├── dao/           # Database access objects
-│   ├── database/      # Room database + type converters
-│   ├── datastore/     # DataStore-backed settings
-│   └── repository/    # Data repositories
-├── domain/            # Business logic
-│   ├── LockManager.kt             # Lock enforcement (add-only semantics)
-│   ├── ScheduleManager.kt         # Schedule evaluation, incl. overnight
-│   ├── ContentRestrictionManager.kt  # Chrome managed configurations
-│   ├── AppInstallationManager.kt  # Install gating + cooldowns
-│   └── PlayStoreParser.kt         # Category detection from Play Store pages
-├── service/           # AppBlockingService (foreground enforcement)
-├── worker/            # ScheduleWorker, UnlockWorker, cooldown workers
-├── receiver/          # Boot, package-change, device-admin receivers
-└── ui/                # Compose screens, viewmodels, components
+│   ├── model/LockedApp.kt          # Room 实体：包名、应用名、锁定时间、解锁时间
+│   ├── dao/LockedAppDao.kt         # 锁定记录读写
+│   └── database/FocusLockDatabase.kt
+├── di/                             # Hilt 模块（Database / Lock / Time / Clock）
+├── domain/
+│   ├── LockManager.kt              # 锁定、到期解锁、重装重挂、恢复、限制开关
+│   ├── LockTime.kt                 # 解锁时间计算与格式化
+│   ├── ExpiryScheduler.kt          # 到期唤醒调度
+│   ├── TimeGuard.kt                # 持久化时间锚点
+│   ├── TimeAnchorPolicy.kt         # 防改时间纯逻辑
+│   ├── LockEnforcer.kt / AndroidLockEnforcer.kt  # 系统锁定能力抽象与实现
+│   ├── LockGuard.kt / AndroidLockGuard.kt        # 前台守护抽象与实现
+│   ├── TrustedTimeProvider.kt
+│   └── ProtectedPackages.kt        # 不可锁定的系统关键应用名单
+├── receiver/                       # 开机、时间变化、装包变化、到期闹钟、设备管理员
+├── service/LockGuardService.kt     # 锁定期前台守护
+├── worker/UnlockWorker.kt          # WorkManager 兜底到期解锁
+└── ui/                             # Compose 界面（Home、AppPicker、主题）
 ```
 
-**Tech stack:** Kotlin 2.0 · Jetpack Compose · Room · Hilt · WorkManager · DataStore · Jsoup
+**技术栈：** Kotlin 2.0 · Jetpack Compose · Material 3 · Room · Hilt · WorkManager · Coroutines
 
-## How It Works
+## 工作原理
 
-### App blocking
+### 锁定流程
 
-`AppBlockingService` runs as a foreground service and computes the suspended-package set from three sources:
+1. `HomeScreen` 点击「锁定应用」进入 `AppPickerScreen`，列出可启动的应用（排除受保护包与 FocusLock 自身）
+2. 选择应用与时长/截止日期，确认后调用 `LockManager.lockApps()`
+3. 校验 Device Owner 状态与解锁时间，过滤受保护包
+4. 调用 `setPackagesSuspended()` 挂起应用，仅保存成功的记录
+5. 写入 Room 数据库，并把记录备份到系统侧
+6. 同步开启时间限制、安全模式限制、防卸载，并启动前台守护服务
+7. 重新安排下一次到期唤醒
 
-1. **Block rules** — apps belonging to blocks where
-   `isEnabled && (state == ALWAYS_ON || isScheduleActive)`
-2. **Blacklist** — permanently banned packages (Play Store, etc.)
-3. **Allowlist gap** — non-system apps installed after setup that were never approved
+### 到期解锁
 
-The set is applied with `setPackagesSuspended()`, and the service also monitors the foreground app to immediately bounce attempts to open a suspended app.
+`ExpiryScheduler` 找到最早一个未来的 `unlockAt`，分别安排 AlarmManager 精确闹钟和 WorkManager 单次任务。任一触发后调用 `LockManager.reapplyActiveLocks()`：先解除到期应用的挂起并清理记录，若已无活跃锁定则解除全部限制、停止守护服务并重置时间锚点。
 
-### Website blocking
+### 重启 / 进程重建 / 自身更新
 
-Instead of a custom browser, restrictions are pushed into Chrome itself via `setApplicationRestrictions()` — the managed-config channel enterprise policy uses. Active website rules become Chrome's `URLBlocklist`; the same channel forces `ForceGoogleSafeSearch`, `ForceYouTubeRestrict`, and `IncognitoModeAvailability = disabled` so blocked sites can't be visited privately.
+`BootReceiver`、`PackageChangeReceiver`（`MY_PACKAGE_REPLACED`）、`LockGuardService` 启动以及 `Application.onCreate()` 都会调用 `reapplyActiveLocks()`，确保锁定状态不会因系统行为丢失。
 
-### Schedules
+## 测试
 
-- Days are a 7-bit bitmask (bit 0 = Sunday … bit 6 = Saturday); times are minutes from midnight
-- Overnight ranges (end < start) span into the following day
-- `ScheduleWorker` re-evaluates every few minutes and flips `isScheduleActive`
+单元测试覆盖核心领域逻辑：
 
-### Locks
-
-- Modes: `UNLOCKED`, `UNTIL_DATETIME`, `TIMER`, `FOREVER`
-- Timed locks can be extended (never shortened); forever locks are permanent
-- `UnlockWorker` clears expired locks in the background
-
-### Installation cooldowns
-
-`PlayStoreParser` fetches an app's Play Store page with Jsoup and classifies it (social / entertainment / video / game / browser). Restricted categories create a `CooldownRequest`: the app can only be approved during a 3–6 PM window the following day, after which the request expires.
-
-## Testing
-
-Unit tests cover the core domain logic — schedule evaluation (including overnight and week-wraparound edge cases), lock rules and add-only semantics, and Play Store category parsing against real HTML fixtures:
+- `LockManagerTest` — 锁定校验、延长不可缩短、受保护包过滤、部分失败、到期解锁、重装重挂、备份恢复、守护服务启停
+- `LockTimeTest` — 时长计算（含多年与溢出）、日期时间转换、剩余时间格式化
+- `TimeAnchorPolicyTest` — 首次锚定、重启重锚、正常校时、向前/向后改时间检测
 
 ```bash
 ./gradlew testDebugUnitTest
 ```
 
-Tests run in CI on every push, along with lint and a full debug build.
+CI 在每次 push 和 PR 时运行 detekt、单元测试、lint 和 debug 构建。
 
-## Setup
+## 快速开始
 
-> **Note:** Device Owner provisioning requires a factory-reset device (or fresh emulator) with no Google account. This is an Android platform requirement, not an app limitation.
+> **注意：** 设置 Device Owner 需要一台恢复出厂设置（或全新的模拟器）且未登录任何 Google 账号的设备，这是 Android 平台的要求。
 
 ```bash
-# 1. Build
+# 1. 构建
 ./gradlew assembleDebug
 
-# 2. Install (emulator shown; use -d for a physical device)
+# 2. 安装（模拟器用 -e，真机替换为 -d）
 adb -e install -r -t app/build/outputs/apk/debug/app-debug.apk
 
-# 3. Provision as Device Owner
+# 3. 设为 Device Owner
 adb shell dpm set-device-owner com.tyler.selfcontrol/.receiver.SelfControlDeviceAdminReceiver
 
-# Verify
+# 4. 验证
 adb shell dumpsys device_policy
 ```
 
-Once set, Device Owner status can only be removed via the in-app "Clear Device Owner" button (which is itself lockable) or a factory reset.
+更详细的配置说明见 [SETUP.md](SETUP.md)。
 
-### Signing
+### 签名
 
-If a `keystore.properties` file is present, both debug and release builds sign with that keystore so the app's signature — and therefore its Device Owner status — survives reinstalls during development. Without it (e.g. in CI), builds fall back to the default debug signing.
+如果根目录存在 `keystore.properties`，debug 和 release 构建都会使用该配置中的 keystore 签名，这样开发过程中重装 APK 不会丢失 Device Owner 状态。文件不存在时（例如 CI）回退到默认 debug 签名。
 
 ```properties
-# keystore.properties (not committed)
-storeFile=selfcontrol.keystore
+# keystore.properties（不提交到版本库）
+storeFile=your.keystore
 storePassword=...
-keyAlias=selfcontrol
+keyAlias=...
 keyPassword=...
 ```
 
-## Known Limitations
+## 已知限制
 
-- Requires Device Owner status, so setup needs a factory-reset device
-- Website restrictions apply to Chrome (managed configurations); other browsers are handled by blocking them as apps
-- Play Store page parsing can break if Google changes the page structure (fails safe: cooldown required)
-- Some system apps cannot be suspended
+- 需要 Device Owner 状态，首次设置必须恢复出厂设置
+- 部分系统应用无法被挂起，因此被排除在选择器之外
+- 锁定期内禁止修改系统时间，依赖时间准确性的用户需提前确认
+- debug 包带有 `android:testOnly="true"`，可用 `adb shell dpm remove-active-admin` 解除 Device Owner，方便开发测试；release 包无此标记
 
 ## License
 
 [MIT](LICENSE)
+
+本项目基于 [TTeuber/AndroidPhoneManager](https://github.com/TTeuber/AndroidPhoneManager) 重写，沿用其 MIT 许可证，原始版权声明保留在 [LICENSE](LICENSE) 中。

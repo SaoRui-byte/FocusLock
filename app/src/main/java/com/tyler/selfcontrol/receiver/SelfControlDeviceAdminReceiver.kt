@@ -5,11 +5,10 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 
+/**
+ * 设备管理员接收器，FocusLock 作为 Device Owner 运行所必需。
+ */
 class SelfControlDeviceAdminReceiver : DeviceAdminReceiver() {
-
-    companion object {
-        private const val TAG = "SelfControlDeviceAdmin"
-    }
 
     override fun onEnabled(context: Context, intent: Intent) {
         super.onEnabled(context, intent)
@@ -21,8 +20,7 @@ class SelfControlDeviceAdminReceiver : DeviceAdminReceiver() {
         Log.d(TAG, "Device admin disabled")
     }
 
-    override fun onProfileProvisioningComplete(context: Context, intent: Intent) {
-        super.onProfileProvisioningComplete(context, intent)
-        Log.d(TAG, "Profile provisioning complete")
+    private companion object {
+        const val TAG = "FocusLockDeviceAdmin"
     }
 }

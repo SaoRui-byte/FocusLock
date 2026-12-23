@@ -1,15 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <device-admin xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-policies>
-        <!-- Required for suspending apps -->
-        <limit-password />
-        <watch-login />
-        <reset-password />
-        <force-lock />
-        <wipe-data />
-        <expire-password />
-        <encrypted-storage />
-        <disable-camera />
-        <disable-keyguard-features />
-    </uses-policies>
+    <!-- FocusLock 仅作为 Device Owner 使用应用挂起与时间限制能力，不申请擦除数据等危险策略 -->
+    <uses-policies />
 </device-admin>

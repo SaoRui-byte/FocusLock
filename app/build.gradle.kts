@@ -1,4 +1,4 @@
-import java.util.Properties
+﻿import java.util.Properties
 import java.io.FileInputStream
 
 plugins {
@@ -30,8 +30,6 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
-
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     if (hasKeystore) {
@@ -72,18 +70,11 @@ android {
     buildFeatures {
         compose = true
     }
-    testOptions {
-        unitTests.isIncludeAndroidResources = true
-    }
 }
 
 detekt {
     buildUponDefaultConfig = true
     config.setFrom(rootProject.files("config/detekt/detekt.yml"))
-    // Known findings in pre-detekt code (broad exception handling in the
-    // service/workers, two long methods). New code must be clean; burn these
-    // down over time and regenerate with ./gradlew detektBaseline.
-    baseline = file("detekt-baseline.xml")
 }
 
 dependencies {
@@ -106,33 +97,14 @@ dependencies {
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
 
-    // Navigation
-    implementation(libs.navigation.compose)
-
-    // DataStore
-    implementation(libs.datastore.preferences)
-
     // WorkManager
     implementation(libs.workmanager.runtime)
     implementation(libs.hilt.work)
     ksp(libs.hilt.work.compiler)
 
-    // Jsoup HTML Parser
-    implementation(libs.jsoup)
-
     // Testing
     testImplementation(libs.junit)
     testImplementation(libs.mockk)
     testImplementation(libs.kotlinx.coroutines.test)
-    testImplementation(libs.jsoup)
-    testImplementation(libs.robolectric)
-    testImplementation(libs.room.testing)
-    testImplementation(libs.androidx.test.core)
-    testImplementation(libs.androidx.junit)
-    androidTestImplementation(libs.androidx.junit)
-    androidTestImplementation(libs.androidx.espresso.core)
-    androidTestImplementation(platform(libs.androidx.compose.bom))
-    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     debugImplementation(libs.androidx.compose.ui.tooling)
-    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
