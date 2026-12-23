@@ -1,9 +1,11 @@
 pluginManagement {
     repositories {
-        // 国内镜像优先，避免直连 Google/Maven Central 超时
-        maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
-        maven { url = uri("https://maven.aliyun.com/repository/google") }
-        maven { url = uri("https://maven.aliyun.com/repository/public") }
+        // 本地优先走国内镜像加速；CI（如 GitHub Actions）直连官方仓库，避免海外访问镜像不稳定
+        if (System.getenv("CI").isNullOrEmpty()) {
+            maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
+            maven { url = uri("https://maven.aliyun.com/repository/google") }
+            maven { url = uri("https://maven.aliyun.com/repository/public") }
+        }
         google {
             content {
                 includeGroupByRegex("com\\.android.*")
@@ -18,8 +20,10 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        maven { url = uri("https://maven.aliyun.com/repository/google") }
-        maven { url = uri("https://maven.aliyun.com/repository/public") }
+        if (System.getenv("CI").isNullOrEmpty()) {
+            maven { url = uri("https://maven.aliyun.com/repository/google") }
+            maven { url = uri("https://maven.aliyun.com/repository/public") }
+        }
         google()
         mavenCentral()
     }
@@ -27,4 +31,3 @@ dependencyResolutionManagement {
 
 rootProject.name = "FocusLock"
 include(":app")
- 
